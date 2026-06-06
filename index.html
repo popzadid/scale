@@ -92,7 +92,7 @@
 <header>
   <div class="dot" id="dot"></div>
   <h1>Vigo&nbsp;Scale&nbsp;Reader</h1>
-  <span class="ver">RC-2 · red-needle</span>
+  <span class="ver">RC-3 · live+photo</span>
 </header>
 
 <div id="stage">
@@ -106,14 +106,24 @@
 </div>
 
 <div id="panel">
+  <div class="toggle-row">
+    <div class="toggle on" id="modeLive" data-mode="live">📹 สด (เรียลไทม์)</div>
+    <div class="toggle" id="modePhoto" data-mode="photo">📷 ถ่ายภาพแล้ววิเคราะห์</div>
+  </div>
+
   <div class="row">
     <button id="startBtn" class="primary">เริ่มกล้อง</button>
     <button id="calibBtn" disabled>ตั้งค่าเข็ม</button>
     <button id="flipBtn" class="ghost" disabled>กลับด้านเข็ม ↻</button>
   </div>
 
+  <div class="row" id="photoRow" style="display:none">
+    <button id="shotBtn" class="primary" disabled>📷 ถ่ายภาพ</button>
+    <button id="reShotBtn" class="ghost" disabled>วิเคราะห์ใหม่</button>
+  </div>
+
   <div class="row"><button id="confirmBtn" disabled>✓ ยืนยัน & บันทึก</button></div>
-  <label class="chk"><input type="checkbox" id="autoChk"> บันทึกอัตโนมัติเมื่อเข็มนิ่ง (auto)</label>
+  <label class="chk" id="autoChkRow"><input type="checkbox" id="autoChk"> บันทึกอัตโนมัติเมื่อเข็มนิ่ง (auto)</label>
 
   <div class="field">
     <label>รหัส/ป้ายกำกับของถังถัดไป (ไม่บังคับ)</label>
@@ -169,6 +179,7 @@
   let pw=480,ph=360;
   let center=null,zero=null;
   let dir="cw",useRed=true,flip=false;
+  let mode="live",frozen=null,lastDetect=null,captured=false;
   let redThresh=45,lumThresh=90,rInFrac=0.22,rOutFrac=0.98;
   let fsKg=60,sweepDeg=360,resKg=0.2;
   let stableTol=0.4,stableTime=1200;
@@ -192,6 +203,8 @@
       $("calibBtn").disabled=false; $("flipBtn").disabled=false;
       STATE=center?"RUN":"READY";
       setHint(center?"":"กด “ตั้งค่าเข็ม” เพื่อสอนตำแหน่ง");
+      if(mode==="photo"){$("shotBtn").disabled=false;
+        $("conf").textContent="กด ‘ถ่ายภาพ’ เพื่อจับภาพนิ่งแล้ววิเคราะห์";}
       sizeCanvases(); loop();
     }catch(e){
       $("hint").innerHTML="<span class='err'>เปิดกล้องไม่ได้: "+e.message+
@@ -200,7 +213,9 @@
   };
   function stop(){running=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
     $("startBtn").textContent="เริ่มกล้อง";$("startBtn").classList.add("primary");
-    $("dot").classList.remove("live");STATE="OFF";armConfirm(false);}
+    $("dot").classList.remove("live");STATE="OFF";armConfirm(false);
+    captured=false;frozen=null;lastDetect=null;
+    $("shotBtn").disabled=true;$("shotBtn").textContent="📷 ถ่ายภาพ";$("reShotBtn").disabled=true;}
   function sizeCanvases(){
     const vw=video.videoWidth||1280,vh=video.videoHeight||720;
     pw=480; ph=Math.round(480*vh/vw); proc.width=pw; proc.height=ph;
@@ -219,7 +234,8 @@
     const nx=(ev.clientX-r.left)/r.width,ny=(ev.clientY-r.top)/r.height;
     if(STATE==="CAL_CENTER"){center={x:nx,y:ny};STATE="CAL_ZERO";
       setHint("② แตะที่ขีด ‘0 / 60’ (บนสุดของหน้าปัด)");}
-    else if(STATE==="CAL_ZERO"){zero={x:nx,y:ny};STATE="RUN";setHint("");$("dot").classList.add("live");}
+    else if(STATE==="CAL_ZERO"){zero={x:nx,y:ny};STATE="RUN";setHint("");$("dot").classList.add("live");
+      if(mode==="photo"&&frozen)analyzePhoto();}
   });
 
   // ---------- controls ----------
@@ -245,9 +261,10 @@
   const median=a=>{const s=[...a].sort((x,y)=>x-y);return s[s.length>>1];};
 
   // ---------- detection: radial ray-cast on red needle ----------
-  function detect(){
-    pctx.drawImage(video,0,0,pw,ph);
-    const d=pctx.getImageData(0,0,pw,ph).data;
+  function detect(srcData){
+    let d;
+    if(srcData){d=srcData;}
+    else{pctx.drawImage(video,0,0,pw,ph);d=pctx.getImageData(0,0,pw,ph).data;}
     const cx=center.x*pw,cy=center.y*ph;
     const baseR=Math.hypot((zero.x-center.x)*pw,(zero.y-center.y)*ph)||60;
     const r0=baseR*rInFrac,r1=baseR*rOutFrac;
@@ -321,20 +338,75 @@
   $("autoChk").onchange=()=>{};
   renderTable();
 
+  // ---------- mode: live / photo ----------
+  document.querySelectorAll("[data-mode]").forEach(el=>el.onclick=()=>setMode(el.dataset.mode));
+  function setMode(m){
+    if(m===mode)return; mode=m;
+    $("modeLive").classList.toggle("on",mode==="live");
+    $("modePhoto").classList.toggle("on",mode==="photo");
+    $("photoRow").style.display = mode==="photo" ? "flex" : "none";
+    $("autoChkRow").style.display = mode==="photo" ? "none" : "flex";
+    sb.length=0; stableLatched=false; frozenVal=null; lastDetect=null; captured=false; armConfirm(false);
+    if(mode==="live"){ if(running&&video.paused)video.play(); }
+    else{ $("shotBtn").disabled=!running; $("shotBtn").textContent="📷 ถ่ายภาพ"; $("reShotBtn").disabled=true; }
+    const val=$("value");val.className="idle";val.textContent="--.-";
+    $("conf").textContent = mode==="photo"
+      ? (running?"กด ‘ถ่ายภาพ’ เพื่อจับภาพนิ่งแล้ววิเคราะห์":"เริ่มกล้องก่อน แล้วกด ‘ถ่ายภาพ’")
+      : "พร้อมชั่งแบบเรียลไทม์";
+  }
+
+  // ---------- photo capture & analyse ----------
+  $("shotBtn").onclick=()=>{
+    if(!running)return;
+    if(captured){ // resume preview for a fresh shot
+      captured=false; frozen=null; lastDetect=null; frozenVal=null; armConfirm(false);
+      if(video.paused)video.play();
+      $("shotBtn").textContent="📷 ถ่ายภาพ"; $("reShotBtn").disabled=true;
+      const val=$("value");val.className="idle";val.textContent="--.-";
+      $("conf").textContent="กด ‘ถ่ายภาพ’ เพื่อจับภาพนิ่งแล้ววิเคราะห์"; return;
+    }
+    pctx.drawImage(video,0,0,pw,ph);
+    frozen=pctx.getImageData(0,0,pw,ph);
+    video.pause(); captured=true;
+    $("shotBtn").textContent="↺ ถ่ายใหม่"; $("reShotBtn").disabled=false;
+    if(navigator.vibrate)navigator.vibrate(30);
+    analyzePhoto();
+  };
+  $("reShotBtn").onclick=()=>{ if(captured)analyzePhoto(); };
+  function analyzePhoto(){
+    if(!frozen)return;
+    if(!center||!zero){ setHint("แตะ ‘ตั้งค่าเข็ม’ แล้วแตะจุดศูนย์กลางและขีด 0 บนภาพ");
+      $("conf").textContent="⚠ ยังไม่ได้ตั้งค่าเข็ม — กด ‘ตั้งค่าเข็ม’"; return; }
+    const dt=detect(frozen.data); lastDetect=dt;
+    const val=$("value"),conf=$("conf");
+    if(dt.score<0.18){
+      val.className="idle"; val.textContent="--.-";
+      conf.textContent="⚠ หาเข็มไม่เจอในภาพ — ปรับ ‘ปรับจูนการตรวจจับ’ แล้วกด ‘วิเคราะห์ใหม่’";
+      frozenVal=null; armConfirm(false); return;
+    }
+    const v=roundRes(angleToValue(dt.angleDeg));
+    frozenVal=v; val.className="stable"; val.textContent=v.toFixed(1);
+    conf.textContent="📷 ภาพนิ่ง (ความชัดเข็ม "+(dt.score*100|0)+"%) — เช็คเส้นเขียวให้ตรงเข็ม แล้วกดยืนยัน";
+    armConfirm(true);
+  }
+
   // ---------- loop ----------
   let lastProc=0;
-  function loop(){
-    if(!running)return; requestAnimationFrame(loop);
-    octx.clearRect(0,0,overlay.width,overlay.height); drawMarkers();
-    const now=performance.now();
-    if(STATE!=="RUN"||!center||!zero||now-lastProc<90)return;
-    lastProc=now;
-    const dt=detect();
-    // draw needle
+  function drawNeedle(dt){
     const ang=dt.angleDeg*Math.PI/180, sx=overlay.width/pw, sy=overlay.height/ph;
     octx.strokeStyle="#39ff8b";octx.lineWidth=3;octx.lineCap="round";
     octx.beginPath();octx.moveTo(dt.cx*sx,dt.cy*sy);
     octx.lineTo((dt.cx+Math.cos(ang)*dt.r1)*sx,(dt.cy+Math.sin(ang)*dt.r1)*sy);octx.stroke();
+  }
+  function loop(){
+    if(!running)return; requestAnimationFrame(loop);
+    octx.clearRect(0,0,overlay.width,overlay.height); drawMarkers();
+    if(mode==="photo"){ if(lastDetect)drawNeedle(lastDetect); return; }
+    const now=performance.now();
+    if(STATE!=="RUN"||!center||!zero||now-lastProc<90)return;
+    lastProc=now;
+    const dt=detect();
+    drawNeedle(dt);
 
     const raw=angleToValue(dt.angleDeg);
     sb.push({t:now,v:raw}); while(sb.length&&now-sb[0].t>2600)sb.shift();
