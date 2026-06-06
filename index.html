@@ -92,7 +92,7 @@
 <header>
   <div class="dot" id="dot"></div>
   <h1>Vigo&nbsp;Scale&nbsp;Reader</h1>
-  <span class="ver">RC-3 · live+photo</span>
+  <span class="ver">RC-4 · streak-detect</span>
 </header>
 
 <div id="stage">
@@ -268,30 +268,32 @@
     const cx=center.x*pw,cy=center.y*ph;
     const baseR=Math.hypot((zero.x-center.x)*pw,(zero.y-center.y)*ph)||60;
     const r0=baseR*rInFrac,r1=baseR*rOutFrac;
-    const STEPS=240,RS=46;
-    let best=0,bestScore=-1;
+    const STEPS=360,RS=64;
+    let best=0,bestScore=-1,bestReach=0;
+    // The needle is ONE long unbroken streak radiating from the centre.
+    // Scattered red digits / logo give only SHORT runs, so we score each
+    // angle by its longest CONTIGUOUS run of needle-coloured samples.
     for(let i=0;i<STEPS;i++){
       const ang=i/STEPS*2*Math.PI,ca=Math.cos(ang),sa=Math.sin(ang);
-      let hits=0,tot=0,maxR=0;
+      let run=0,maxRun=0,reach=0;
       for(let s=0;s<RS;s++){
         const t=s/(RS-1),r=r0+(r1-r0)*t;
         const x=(cx+ca*r)|0,y=(cy+sa*r)|0;
-        if(x<0||y<0||x>=pw||y>=ph)continue;
-        const k=(y*pw+x)<<2,R=d[k],G=d[k+1],B=d[k+2];
-        tot++;
-        let hit;
-        if(useRed) hit=(R-(G+B)/2)>redThresh && R>70;
-        else{const lum=0.299*R+0.587*G+0.114*B; hit=lum<lumThresh;}
-        if(hit){hits++; if(r>maxR)maxR=r;}
+        let hit=false;
+        if(x>=0&&y>=0&&x<pw&&y<ph){
+          const k=(y*pw+x)<<2,R=d[k],G=d[k+1],B=d[k+2];
+          const lum=0.299*R+0.587*G+0.114*B, redness=R-(G+B)/2;
+          if(useRed) hit=(redness>redThresh&&R>60)||lum<60; // saturated red OR clearly dark
+          else hit=lum<lumThresh;
+        }
+        if(hit){run++; if(run>maxRun){maxRun=run; reach=r;}} else run=0;
       }
-      if(tot>3){
-        const frac=hits/tot, reach=maxR/r1;
-        const sc=frac*(0.25+0.75*reach*reach); // favour the longer pointer end
-        if(sc>bestScore){bestScore=sc;best=ang;}
-      }
+      const sc=maxRun+(reach/r1)*0.5; // longest streak wins; tie-break by reach
+      if(sc>bestScore){bestScore=sc;best=ang;bestReach=reach;}
     }
+    const conf=Math.max(0,Math.min(1,(bestScore-2)/(RS*0.55)));
     let ad=best*180/Math.PI; if(flip)ad=norm360(ad+180);
-    return{angleDeg:ad,score:bestScore,cx,cy,r1};
+    return{angleDeg:ad,score:conf,cx,cy,r1,reach:bestReach};
   }
   function angleToValue(aN){
     const a0=ptAngle(center,zero);
@@ -299,6 +301,7 @@
     return pos/sweepDeg*fsKg;
   }
   const roundRes=v=>Math.round(v/resKg)*resKg;
+  const nearestLabel=v=>Math.round(v/5)*5; // nearest printed number on the dial (every 5 kg)
 
   // ---------- confirm + record ----------
   function armConfirm(on){
@@ -386,7 +389,7 @@
     }
     const v=roundRes(angleToValue(dt.angleDeg));
     frozenVal=v; val.className="stable"; val.textContent=v.toFixed(1);
-    conf.textContent="📷 ภาพนิ่ง (ความชัดเข็ม "+(dt.score*100|0)+"%) — เช็คเส้นเขียวให้ตรงเข็ม แล้วกดยืนยัน";
+    conf.textContent="📷 อ่านได้ "+v.toFixed(1)+" กก. · ใกล้เลข "+nearestLabel(v)+" · ชัด "+(dt.score*100|0)+"% — เช็คเส้นเขียวให้ตรงเข็ม แล้วกดยืนยัน";
     armConfirm(true);
   }
 
@@ -425,7 +428,7 @@
     }
     if(stable){
       frozenVal=stVal; val.className="stable"; val.textContent=stVal.toFixed(1);
-      conf.textContent="✓ เข็มนิ่ง — พร้อมยืนยัน";
+      conf.textContent="✓ เข็มนิ่ง · ใกล้เลข "+nearestLabel(stVal)+" — พร้อมยืนยัน";
       if(!stableLatched){
         armConfirm(true);
         if($("autoChk").checked && (lastRecorded===null||Math.abs(stVal-lastRecorded)>=resKg)){
