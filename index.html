@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0a0c0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Vigo Scale Reader</title>
+<style>
+  :root{
+    --bg:#0a0c0f; --panel:#12161c; --line:#222a33;
+    --amber:#ffb000; --green:#39ff8b; --green-dim:#13402a; --red:#ff5b5b;
+    --muted:#7c8896;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;
+    --sans:"Helvetica Neue",-apple-system,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:var(--bg);color:#dfe6ee;font-family:var(--sans);
+    background-image:linear-gradient(rgba(255,255,255,.018) 1px,transparent 1px),
+                     linear-gradient(90deg,rgba(255,255,255,.018) 1px,transparent 1px);
+    background-size:22px 22px;display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+  header{padding:9px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;flex:none}
+  header .dot{width:9px;height:9px;border-radius:50%;background:var(--red);box-shadow:0 0 8px var(--red)}
+  header .dot.live{background:var(--green);box-shadow:0 0 8px var(--green)}
+  header h1{font-size:13px;letter-spacing:.16em;text-transform:uppercase;font-weight:600;color:#aebac7}
+  header .ver{margin-left:auto;font-family:var(--mono);font-size:10px;color:var(--muted)}
+
+  #stage{position:relative;flex:1;min-height:0;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center}
+  #video{width:100%;height:auto;display:block}
+  #overlay{position:absolute;left:0;top:0;touch-action:none}
+  #readout{position:absolute;left:0;right:0;bottom:0;padding:12px 16px 14px;
+    background:linear-gradient(to top,rgba(8,10,13,.92),rgba(8,10,13,0));pointer-events:none}
+  #value{font-family:var(--mono);font-size:14vw;line-height:1;font-weight:700;color:var(--amber);
+    text-shadow:0 0 22px rgba(255,176,0,.35)}
+  #value.idle{color:#5a4a16;text-shadow:none}
+  #value.stable{color:var(--green);text-shadow:0 0 24px rgba(57,255,139,.4)}
+  #unit{font-family:var(--mono);font-size:5vw;color:var(--muted);margin-left:.3em}
+  #conf{font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:3px}
+  #hint{position:absolute;top:10px;left:10px;right:10px;text-align:center;font-size:13px;
+    background:rgba(255,176,0,.12);border:1px solid #7a5400;color:var(--amber);
+    padding:9px 12px;border-radius:10px;backdrop-filter:blur(4px);transition:opacity .25s}
+
+  #panel{flex:none;background:var(--panel);border-top:1px solid var(--line);
+    padding:11px 14px calc(11px + env(safe-area-inset-bottom));max-height:52dvh;overflow-y:auto}
+  .row{display:flex;gap:8px;margin-bottom:9px}
+  button{flex:1;font-family:var(--sans);font-size:13px;font-weight:600;letter-spacing:.02em;
+    background:#1b222b;color:#cfd8e2;border:1px solid var(--line);border-radius:9px;padding:11px 8px;cursor:pointer;transition:.12s}
+  button:active{transform:scale(.97)}
+  button.primary{background:var(--amber);color:#1a1200;border-color:var(--amber)}
+  button.ghost{background:transparent}
+  button.warn{color:var(--red);border-color:#3a2326}
+  button[disabled]{opacity:.4;pointer-events:none}
+  #confirmBtn{font-size:16px;padding:15px;background:#1b222b;color:var(--muted);border-color:var(--line)}
+  #confirmBtn.ready{background:var(--green);color:#062a16;border-color:var(--green);animation:pulse 1.1s infinite}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(57,255,139,.5)}50%{box-shadow:0 0 0 8px rgba(57,255,139,0)}}
+
+  .field{margin-bottom:9px}
+  .field label{display:block;font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
+  .field input{width:100%;background:#0d1116;border:1px solid var(--line);color:#dfe6ee;
+    font-family:var(--mono);font-size:15px;padding:9px;border-radius:7px}
+  .grid3{display:flex;gap:8px}.grid3>div{flex:1}
+  .toggle-row{display:flex;gap:8px;margin-bottom:9px}
+  .toggle{flex:1;text-align:center;font-size:12px;padding:9px;border:1px solid var(--line);border-radius:8px;background:#161c24;color:var(--muted);cursor:pointer}
+  .toggle.on{background:#7a5400;border-color:var(--amber);color:var(--amber)}
+  .chk{display:flex;align-items:center;gap:8px;font-size:13px;color:#cfd8e2;margin-bottom:9px}
+  .chk input{width:20px;height:20px;accent-color:var(--green)}
+
+  details{margin-top:4px;border-top:1px solid var(--line);padding-top:9px}
+  summary{font-size:11px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;cursor:pointer;list-style:none}
+  summary::-webkit-details-marker{display:none}
+  summary::before{content:"▸ ";color:var(--amber)}
+  details[open] summary::before{content:"▾ "}
+  .ctl{margin:10px 0}
+  .ctl label{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin-bottom:4px}
+  .ctl label b{font-family:var(--mono);color:#cfd8e2}
+  input[type=range]{width:100%;accent-color:var(--amber);height:22px}
+
+  #log{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+  #log h2{font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px;display:flex;justify-content:space-between}
+  #log h2 span{color:var(--amber);font-family:var(--mono)}
+  table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:13px}
+  th{text-align:left;font-size:10px;color:var(--muted);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--line)}
+  td{padding:7px 6px;border-bottom:1px solid #1a2029}
+  td.kg{color:var(--green);font-weight:700}
+  td .del{color:var(--red);cursor:pointer;font-size:16px}
+  .empty{color:#4a5563;font-size:12px;text-align:center;padding:14px}
+  .err{color:var(--red);font-size:12px;text-align:center;padding:10px}
+</style>
+</head>
+<body>
+<header>
+  <div class="dot" id="dot"></div>
+  <h1>Vigo&nbsp;Scale&nbsp;Reader</h1>
+  <span class="ver">RC-2 · red-needle</span>
+</header>
+
+<div id="stage">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
+  <div id="hint">กด “เริ่มกล้อง” ด้านล่าง</div>
+  <div id="readout">
+    <span id="value" class="idle">--.-</span><span id="unit">kg</span>
+    <div id="conf">รอการตั้งค่า</div>
+  </div>
+</div>
+
+<div id="panel">
+  <div class="row">
+    <button id="startBtn" class="primary">เริ่มกล้อง</button>
+    <button id="calibBtn" disabled>ตั้งค่าเข็ม</button>
+    <button id="flipBtn" class="ghost" disabled>กลับด้านเข็ม ↻</button>
+  </div>
+
+  <div class="row"><button id="confirmBtn" disabled>✓ ยืนยัน & บันทึก</button></div>
+  <label class="chk"><input type="checkbox" id="autoChk"> บันทึกอัตโนมัติเมื่อเข็มนิ่ง (auto)</label>
+
+  <div class="field">
+    <label>รหัส/ป้ายกำกับของถังถัดไป (ไม่บังคับ)</label>
+    <input type="text" id="labelIn" placeholder="เช่น ถัง #12, สวนนายเอ">
+  </div>
+
+  <details open>
+    <summary>ตั้งค่าหน้าปัด</summary>
+    <div class="grid3" style="margin-top:10px">
+      <div class="field"><label>เต็มสเกล (กก.)</label><input type="number" id="fsKg" value="60" inputmode="decimal"></div>
+      <div class="field"><label>องศา/รอบ</label><input type="number" id="sweepDeg" value="360" inputmode="decimal"></div>
+      <div class="field"><label>ละเอียด (กก.)</label><input type="number" id="resKg" value="0.2" step="0.1" inputmode="decimal"></div>
+    </div>
+    <div class="toggle-row">
+      <div class="toggle on" id="dirCW" data-dir="cw">เพิ่มตามเข็ม ↻</div>
+      <div class="toggle" id="dirCCW" data-dir="ccw">ทวนเข็ม ↺</div>
+    </div>
+  </details>
+
+  <details>
+    <summary>ปรับจูนการตรวจจับ</summary>
+    <div style="margin-top:6px">
+      <div class="toggle-row">
+        <div class="toggle on" id="modeRed" data-red="1">จับเข็มสีแดง</div>
+        <div class="toggle" id="modeLum" data-red="0">จับสีเข้ม/อ่อน</div>
+      </div>
+      <div class="ctl"><label>ความเข้มสีแดง <b id="rtLab">45</b></label><input type="range" id="redT" min="15" max="120" value="45"></div>
+      <div class="ctl"><label>รัศมีในสุด (เลี่ยงโลโก้กลาง) <b id="r0Lab">22%</b></label><input type="range" id="rIn" min="5" max="55" value="22"></div>
+      <div class="ctl"><label>รัศมีนอกสุด <b id="r1Lab">98%</b></label><input type="range" id="rOut" min="60" max="110" value="98"></div>
+      <div class="ctl"><label>เกณฑ์เข็มนิ่ง (±กก.) <b id="tolLab">0.4</b></label><input type="range" id="tol" min="1" max="20" value="4"></div>
+      <div class="ctl"><label>เวลานิ่งก่อนยืนยัน (วิ) <b id="stLab">1.2</b></label><input type="range" id="stTime" min="5" max="40" value="12"></div>
+    </div>
+  </details>
+
+  <div id="log">
+    <h2>บันทึกการชั่ง <span id="count">0 รายการ</span></h2>
+    <div class="row">
+      <button id="csvBtn" class="ghost" disabled>ส่งออก CSV</button>
+      <button id="clearBtn" class="ghost warn" disabled>ล้างตาราง</button>
+    </div>
+    <div id="tableWrap"><div class="empty">ยังไม่มีบันทึก</div></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+(function(){
+  const $=id=>document.getElementById(id);
+  const video=$("video"),overlay=$("overlay"),octx=overlay.getContext("2d");
+  const proc=document.createElement("canvas"),pctx=proc.getContext("2d",{willReadFrequently:true});
+
+  let stream=null,running=false,STATE="OFF"; // OFF READY CAL_CENTER CAL_ZERO RUN
+  let pw=480,ph=360;
+  let center=null,zero=null;
+  let dir="cw",useRed=true,flip=false;
+  let redThresh=45,lumThresh=90,rInFrac=0.22,rOutFrac=0.98;
+  let fsKg=60,sweepDeg=360,resKg=0.2;
+  let stableTol=0.4,stableTime=1200;
+  const sb=[]; // {t,v}
+  let stableLatched=false,lastRecorded=null,frozenVal=null;
+  let entries=[];
+
+  // ---------- persistence ----------
+  function save(){try{localStorage.setItem("vigo_log",JSON.stringify(entries));}catch(e){}}
+  function load(){try{const r=localStorage.getItem("vigo_log");if(r)entries=JSON.parse(r);}catch(e){}}
+  load();
+
+  // ---------- camera ----------
+  $("startBtn").onclick=async()=>{
+    if(running){stop();return;}
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({
+        video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}},audio:false});
+      video.srcObject=stream; await video.play();
+      running=true; $("startBtn").textContent="หยุด"; $("startBtn").classList.remove("primary");
+      $("calibBtn").disabled=false; $("flipBtn").disabled=false;
+      STATE=center?"RUN":"READY";
+      setHint(center?"":"กด “ตั้งค่าเข็ม” เพื่อสอนตำแหน่ง");
+      sizeCanvases(); loop();
+    }catch(e){
+      $("hint").innerHTML="<span class='err'>เปิดกล้องไม่ได้: "+e.message+
+        "<br>ต้องเปิดผ่าน https หรือ localhost และอนุญาตกล้อง</span>";
+    }
+  };
+  function stop(){running=false;if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
+    $("startBtn").textContent="เริ่มกล้อง";$("startBtn").classList.add("primary");
+    $("dot").classList.remove("live");STATE="OFF";armConfirm(false);}
+  function sizeCanvases(){
+    const vw=video.videoWidth||1280,vh=video.videoHeight||720;
+    pw=480; ph=Math.round(480*vh/vw); proc.width=pw; proc.height=ph;
+    const r=video.getBoundingClientRect();
+    overlay.width=r.width; overlay.height=r.height;
+    overlay.style.width=r.width+"px"; overlay.style.height=r.height+"px";
+  }
+  addEventListener("resize",()=>{if(running)sizeCanvases();});
+
+  // ---------- calibration ----------
+  $("calibBtn").onclick=()=>{if(!running)return;center=zero=null;sb.length=0;stableLatched=false;
+    STATE="CAL_CENTER";setHint("① แตะที่ ‘จุดหมุนเข็ม’ (กลางหน้าปัด)");$("dot").classList.remove("live");};
+  $("flipBtn").onclick=()=>{flip=!flip;$("flipBtn").classList.toggle("primary",flip);};
+  overlay.addEventListener("pointerdown",ev=>{
+    if(!running)return;const r=overlay.getBoundingClientRect();
+    const nx=(ev.clientX-r.left)/r.width,ny=(ev.clientY-r.top)/r.height;
+    if(STATE==="CAL_CENTER"){center={x:nx,y:ny};STATE="CAL_ZERO";
+      setHint("② แตะที่ขีด ‘0 / 60’ (บนสุดของหน้าปัด)");}
+    else if(STATE==="CAL_ZERO"){zero={x:nx,y:ny};STATE="RUN";setHint("");$("dot").classList.add("live");}
+  });
+
+  // ---------- controls ----------
+  document.querySelectorAll("[data-dir]").forEach(el=>el.onclick=()=>{dir=el.dataset.dir;
+    $("dirCW").classList.toggle("on",dir==="cw");$("dirCCW").classList.toggle("on",dir==="ccw");});
+  document.querySelectorAll("[data-red]").forEach(el=>el.onclick=()=>{useRed=el.dataset.red==="1";
+    $("modeRed").classList.toggle("on",useRed);$("modeLum").classList.toggle("on",!useRed);});
+  $("redT").oninput=e=>{redThresh=+e.target.value;$("rtLab").textContent=redThresh;};
+  $("rIn").oninput=e=>{rInFrac=+e.target.value/100;$("r0Lab").textContent=e.target.value+"%";};
+  $("rOut").oninput=e=>{rOutFrac=+e.target.value/100;$("r1Lab").textContent=e.target.value+"%";};
+  $("tol").oninput=e=>{stableTol=+e.target.value/10;$("tolLab").textContent=stableTol.toFixed(1);};
+  $("stTime").oninput=e=>{stableTime=+e.target.value*100;$("stLab").textContent=(stableTime/1000).toFixed(1);};
+  $("fsKg").oninput=e=>fsKg=parseFloat(e.target.value)||60;
+  $("sweepDeg").oninput=e=>sweepDeg=parseFloat(e.target.value)||360;
+  $("resKg").oninput=e=>resKg=parseFloat(e.target.value)||0.2;
+
+  function setHint(t){const h=$("hint");if(!t){h.style.opacity=0;return;}h.textContent=t;h.style.opacity=1;}
+
+  // ---------- geometry ----------
+  const norm360=a=>{a%=360;return a<0?a+360:a;};
+  const cwSweep=(a,b)=>norm360(b-a), ccwSweep=(a,b)=>norm360(a-b);
+  const ptAngle=(c,p)=>Math.atan2((p.y-c.y)*ph,(p.x-c.x)*pw)*180/Math.PI;
+  const median=a=>{const s=[...a].sort((x,y)=>x-y);return s[s.length>>1];};
+
+  // ---------- detection: radial ray-cast on red needle ----------
+  function detect(){
+    pctx.drawImage(video,0,0,pw,ph);
+    const d=pctx.getImageData(0,0,pw,ph).data;
+    const cx=center.x*pw,cy=center.y*ph;
+    const baseR=Math.hypot((zero.x-center.x)*pw,(zero.y-center.y)*ph)||60;
+    const r0=baseR*rInFrac,r1=baseR*rOutFrac;
+    const STEPS=240,RS=46;
+    let best=0,bestScore=-1;
+    for(let i=0;i<STEPS;i++){
+      const ang=i/STEPS*2*Math.PI,ca=Math.cos(ang),sa=Math.sin(ang);
+      let hits=0,tot=0,maxR=0;
+      for(let s=0;s<RS;s++){
+        const t=s/(RS-1),r=r0+(r1-r0)*t;
+        const x=(cx+ca*r)|0,y=(cy+sa*r)|0;
+        if(x<0||y<0||x>=pw||y>=ph)continue;
+        const k=(y*pw+x)<<2,R=d[k],G=d[k+1],B=d[k+2];
+        tot++;
+        let hit;
+        if(useRed) hit=(R-(G+B)/2)>redThresh && R>70;
+        else{const lum=0.299*R+0.587*G+0.114*B; hit=lum<lumThresh;}
+        if(hit){hits++; if(r>maxR)maxR=r;}
+      }
+      if(tot>3){
+        const frac=hits/tot, reach=maxR/r1;
+        const sc=frac*(0.25+0.75*reach*reach); // favour the longer pointer end
+        if(sc>bestScore){bestScore=sc;best=ang;}
+      }
+    }
+    let ad=best*180/Math.PI; if(flip)ad=norm360(ad+180);
+    return{angleDeg:ad,score:bestScore,cx,cy,r1};
+  }
+  function angleToValue(aN){
+    const a0=ptAngle(center,zero);
+    const pos=(dir==="cw")?cwSweep(a0,aN):ccwSweep(a0,aN);
+    return pos/sweepDeg*fsKg;
+  }
+  const roundRes=v=>Math.round(v/resKg)*resKg;
+
+  // ---------- confirm + record ----------
+  function armConfirm(on){
+    const b=$("confirmBtn");
+    b.disabled=!on; b.classList.toggle("ready",on);
+  }
+  $("confirmBtn").onclick=()=>{ if(frozenVal!=null) record(frozenVal); };
+  function record(v){
+    const e={n:(entries[0]?entries[0].n:0)+1,t:new Date().toISOString(),kg:+v.toFixed(1),label:$("labelIn").value.trim()};
+    entries.unshift(e); save(); renderTable(); $("labelIn").value="";
+    if(navigator.vibrate)navigator.vibrate(60);
+    lastRecorded=v; stableLatched=true; armConfirm(false);
+  }
+  function renderTable(){
+    $("count").textContent=entries.length+" รายการ";
+    $("csvBtn").disabled=$("clearBtn").disabled=entries.length===0;
+    const w=$("tableWrap");
+    if(!entries.length){w.innerHTML='<div class="empty">ยังไม่มีบันทึก</div>';return;}
+    let h='<table><thead><tr><th>#</th><th>เวลา</th><th>กก.</th><th>ป้าย</th><th></th></tr></thead><tbody>';
+    for(const e of entries){
+      const tm=new Date(e.t).toLocaleString("th-TH",{hour:"2-digit",minute:"2-digit",day:"2-digit",month:"2-digit"});
+      h+=`<tr><td>${e.n}</td><td>${tm}</td><td class="kg">${e.kg.toFixed(1)}</td><td>${esc(e.label||"")}</td><td class="del" data-n="${e.n}">✕</td></tr>`;
+    }
+    w.innerHTML=h+'</tbody></table>';
+    w.querySelectorAll(".del").forEach(el=>el.onclick=()=>{entries=entries.filter(x=>x.n!=el.dataset.n);save();renderTable();});
+  }
+  const esc=s=>s.replace(/[<>&]/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;"}[c]));
+  $("csvBtn").onclick=()=>{
+    let csv="ลำดับ,วันเวลา,น้ำหนัก_กก,ป้ายกำกับ\n";
+    [...entries].reverse().forEach(e=>{
+      csv+=`${e.n},${new Date(e.t).toLocaleString("th-TH")},${e.kg.toFixed(1)},"${(e.label||"").replace(/"/g,'""')}"\n`;});
+    const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8"});
+    const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+    a.download="vigo_weights_"+new Date().toISOString().slice(0,10)+".csv";a.click();
+  };
+  $("clearBtn").onclick=()=>{if(confirm("ล้างบันทึกทั้งหมด?")){entries=[];save();renderTable();}};
+  $("autoChk").onchange=()=>{};
+  renderTable();
+
+  // ---------- loop ----------
+  let lastProc=0;
+  function loop(){
+    if(!running)return; requestAnimationFrame(loop);
+    octx.clearRect(0,0,overlay.width,overlay.height); drawMarkers();
+    const now=performance.now();
+    if(STATE!=="RUN"||!center||!zero||now-lastProc<90)return;
+    lastProc=now;
+    const dt=detect();
+    // draw needle
+    const ang=dt.angleDeg*Math.PI/180, sx=overlay.width/pw, sy=overlay.height/ph;
+    octx.strokeStyle="#39ff8b";octx.lineWidth=3;octx.lineCap="round";
+    octx.beginPath();octx.moveTo(dt.cx*sx,dt.cy*sy);
+    octx.lineTo((dt.cx+Math.cos(ang)*dt.r1)*sx,(dt.cy+Math.sin(ang)*dt.r1)*sy);octx.stroke();
+
+    const raw=angleToValue(dt.angleDeg);
+    sb.push({t:now,v:raw}); while(sb.length&&now-sb[0].t>2600)sb.shift();
+
+    // stability check
+    let stable=false,stVal=null;
+    const recent=sb.filter(e=>now-e.t<=stableTime);
+    if(recent.length>=5){
+      const vs=recent.map(e=>e.v);
+      if(Math.max(...vs)-Math.min(...vs)<=stableTol){stable=true;stVal=roundRes(median(vs));}
+    }
+    const val=$("value"),conf=$("conf");
+    if(dt.score<0.18){ // lost needle
+      val.className="idle";val.textContent="--.-";conf.textContent="⚠ หาเข็มไม่เจอ — จัดมุม/แสง หรือสลับโหมดสี";
+      sb.length=0; stableLatched=false; armConfirm(false); return;
+    }
+    if(stable){
+      frozenVal=stVal; val.className="stable"; val.textContent=stVal.toFixed(1);
+      conf.textContent="✓ เข็มนิ่ง — พร้อมยืนยัน";
+      if(!stableLatched){
+        armConfirm(true);
+        if($("autoChk").checked && (lastRecorded===null||Math.abs(stVal-lastRecorded)>=resKg)){
+          record(stVal);
+        }
+      }
+    }else{
+      stableLatched=false; frozenVal=null; armConfirm(false);
+      val.className=""; val.textContent=roundRes(raw).toFixed(1);
+      conf.textContent="กำลังชั่ง... (ความชัดเข็ม "+(dt.score*100|0)+"%)";
+    }
+  }
+  function drawMarkers(){
+    const sx=overlay.width,sy=overlay.height;
+    const dot=(p,c,l)=>{if(!p)return;octx.fillStyle=c;octx.beginPath();octx.arc(p.x*sx,p.y*sy,7,0,7);octx.fill();
+      octx.strokeStyle="rgba(0,0,0,.6)";octx.lineWidth=2;octx.stroke();
+      if(l){octx.fillStyle="#fff";octx.font="11px monospace";octx.fillText(l,p.x*sx+10,p.y*sy+4);}};
+    dot(center,"#ffb000","center"); dot(zero,"#5bb8ff","0/60");
+  }
+
+  // inline manifest
+  try{const m={name:"Vigo Scale Reader",short_name:"VigoScale",display:"standalone",background_color:"#0a0c0f",theme_color:"#0a0c0f",icons:[]};
+    const b=new Blob([JSON.stringify(m)],{type:"application/manifest+json"});
+    const l=document.createElement("link");l.rel="manifest";l.href=URL.createObjectURL(b);document.head.appendChild(l);}catch(e){}
+})();
+</script>
+</body>
+</html>
